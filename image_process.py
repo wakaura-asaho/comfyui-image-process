@@ -531,11 +531,6 @@ class AchromaticStabilizer(io.ComfyNode):
         )
 
     @classmethod
-    def check_lazy_status(cls, *args, **kwargs) -> list[str]:
-        """No alternate lazy input branches are exposed by this node."""
-        return []
-
-    @classmethod
     def validate_inputs(cls, *args, **kwargs) -> bool:
         preserve_alpha = bool(kwargs.get("preserve_alpha", False))
         image = kwargs.get("image")
@@ -2076,7 +2071,6 @@ class SaveImageAdvancedAVIF(io.ComfyNode):
 
         return io.NodeOutput(ui=ui.SavedImages(results))
 
-
 class SaveImageICO(io.ComfyNode):
     """
     Save multiple images to disk as a bundled ICO file.
@@ -2189,6 +2183,130 @@ class SaveImageICO(io.ComfyNode):
 
         return io.NodeOutput(ui=ui.SavedImages(results))
 
+class ICOPacker(io.ComfyNode):
+    """
+    Prepare the info to be packed into an ICO file.
+    """
+
+    valid_ico_sizes = frozenset({16, 24, 32, 48, 64, 128, 256})
+    max_size_slots = len(valid_ico_sizes)
+    image_input_prefix = "image_"
+    mask_input_prefix = "mask_"
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="ICOPacker",
+            display_name="ICO Packer",
+            category=define.author,
+            description="Pack multiple images into a single ICO file.\nUse the node menu to add image/mask pairs per ICO size.",
+            inputs=[
+                io.Boolean.Input(
+                    id="crop_images",
+                    display_name="Crop Images",
+                    tooltip="When enabled, images (and masks) larger than the slot size are cropped to that size before packing.",
+                    default=False,
+                ),
+                io.Combo.Input(
+                    id="crop_reference_point",
+                    display_name="Reference Point",
+                    tooltip="When Crop Images is enabled, choose the anchor for the crop window.",
+                    options=["center", "top-left"],
+                    default="center",
+                ),
+            ],
+            outputs=[
+                io.Custom("ICO_PACKER").Output(
+                    id="ico_packer",
+                )
+            ],
+            hidden=[io.Hidden.prompt, io.Hidden.extra_pnginfo],
+            accept_all_inputs=True,
+        )
+
+    @classmethod
+    def _size_from_input_id(cls, prefix: str, input_id: str) -> int | None:
+        if not input_id.startswith(prefix):
+            return None
+        try:
+            size = int(input_id[len(prefix):])
+        except ValueError:
+            return None
+        return size if size in cls.valid_ico_sizes else None
+
+    @staticmethod
+    def _crop_window_origin(h: int, w: int, size: int, reference: str) -> tuple[int, int]:
+        if reference == "top-left":
+            return 0, 0
+        return max(0, (h - size) // 2), max(0, (w - size) // 2)
+
+    @classmethod
+    def _crop_image_to_size(
+        cls,
+        tensor: torch.Tensor,
+        size: int,
+        reference: str,
+    ) -> torch.Tensor:
+        if tensor.ndim != 4:
+            return tensor
+        _, h, w, _ = tensor.shape
+        if h == size and w == size:
+            return tensor
+        if h < size or w < size:
+            return tensor
+        y, x = cls._crop_window_origin(h, w, size, reference)
+        return tensor[:, y:y + size, x:x + size, :].contiguous()
+
+    @classmethod
+    def _crop_mask_to_size(
+        cls,
+        tensor: torch.Tensor,
+        size: int,
+        reference: str,
+    ) -> torch.Tensor:
+        if tensor.ndim == 2:
+            tensor = tensor.unsqueeze(0)
+        if tensor.ndim != 3:
+            return tensor
+        _, h, w = tensor.shape
+        if h == size and w == size:
+            return tensor
+        if h < size or w < size:
+            return tensor
+        y, x = cls._crop_window_origin(h, w, size, reference)
+        return tensor[:, y:y + size, x:x + size].contiguous()
+
+    @classmethod
+    def execute(
+        cls,
+        crop_images: bool = False,
+        crop_reference_point: str = "center",
+        **kwargs,
+    ) -> io.NodeOutput:
+        images: dict[int, torch.Tensor] = {}
+        masks: dict[int, torch.Tensor] = {}
+        reference = crop_reference_point if crop_reference_point in ("center", "top-left") else "center"
+        for key, value in kwargs.items():
+            if value is None:
+                continue
+            if key.startswith(cls.image_input_prefix):
+                size = cls._size_from_input_id(cls.image_input_prefix, key)
+                if size is not None:
+                    if crop_images:
+                        value = cls._crop_image_to_size(value, size, reference)
+                    images[size] = value
+            elif key.startswith(cls.mask_input_prefix):
+                size = cls._size_from_input_id(cls.mask_input_prefix, key)
+                if size is not None:
+                    if crop_images:
+                        value = cls._crop_mask_to_size(value, size, reference)
+                    masks[size] = value
+        payload = {
+            "sizes": sorted(images.keys()),
+            "images": images,
+            "masks": masks,
+        }
+        return io.NodeOutput(payload)
 
 class SaveImageAdvancedICO(io.ComfyNode):
     """
@@ -2198,12 +2316,9 @@ class SaveImageAdvancedICO(io.ComfyNode):
     output_dir = folder_paths.get_output_directory()
     prefix_append = ""
 
-    debug_header = "[ComfyUI-SaveImageICO]"
+    debug_header = "[ComfyUI-SaveImageAdvancedICO]"
 
     max_images = 256
-
-    valid_ico_sizes = {16, 24, 32, 48, 64, 128, 256}
-    _SIZE_SLOTS = [16, 24, 32, 48, 64, 128, 256]
 
     @classmethod
     def define_schema(cls):
@@ -2211,91 +2326,12 @@ class SaveImageAdvancedICO(io.ComfyNode):
             node_id="SaveImageAdvancedICO",
             display_name="Save Image Advanced (ICO)",
             category=define.author,
-            description="Save the image batch to disk as a single bundled ICO file.\nImages must be square and one of the standard ICO sizes\n(16, 24, 32, 48, 64, 128, 256).\nInvalid images are optionally saved as fallback PNGs.",
+            description="Save images from an ICO Packer node to disk as a single bundled ICO file.\nEach packed size must match its image dimensions (e.g. 32×32 for size 32).\nInvalid images are optionally saved as fallback PNGs.",
             inputs=[
-                io.Image.Input(
-                    id="images_16",
-                    display_name="Images (16)",
-                    tooltip="The images to be bundled into a single ICO file.\nThe input image must be 16x16 for this slot.",
-                    optional=True,
-                ),
-                io.Mask.Input(
-                    id="masks_16",
-                    display_name="Alpha Masks (16)",
-                    tooltip="Optional alpha channel masks to clip the saved images.\nIf provided, these masks will be applied to the corresponding images before saving.",
-                    optional=True,
-                ),
-                io.Image.Input(
-                    id="images_24",
-                    display_name="Images (24)",
-                    tooltip="The images to be bundled into a single ICO file.\nThe input image must be 24x24 for this slot.",
-                    optional=True,
-                ),
-                io.Mask.Input(
-                    id="masks_24",
-                    display_name="Alpha Masks (24)",
-                    tooltip="Optional alpha channel masks to clip the saved images.\nIf provided, these masks will be applied to the corresponding images before saving.",
-                    optional=True,
-                ),
-                io.Image.Input(
-                    id="images_32",
-                    display_name="Images (32)",
-                    tooltip="The images to be bundled into a single ICO file.\nThe input image must be 32x32 for this slot.",
-                    optional=True,
-                ),
-                io.Mask.Input(
-                    id="masks_32",
-                    display_name="Alpha Masks (32)",
-                    tooltip="Optional alpha channel masks to clip the saved images.\nIf provided, these masks will be applied to the corresponding images before saving.",
-                    optional=True,
-                ),
-                io.Image.Input(
-                    id="images_48",
-                    display_name="Images (48)",
-                    tooltip="The images to be bundled into a single ICO file.\nThe input image must be 48x48 for this slot.",
-                    optional=True,
-                ),
-                io.Mask.Input(
-                    id="masks_48",
-                    display_name="Alpha Masks (48)",
-                    tooltip="Optional alpha channel masks to clip the saved images.\nIf provided, these masks will be applied to the corresponding images before saving.",
-                    optional=True,
-                ),
-                io.Image.Input(
-                    id="images_64",
-                    display_name="Images (64)",
-                    tooltip="The images to be bundled into a single ICO file.\nThe input image must be 64x64 for this slot.",
-                    optional=True,
-                ),
-                io.Mask.Input(
-                    id="masks_64",
-                    display_name="Alpha Masks (64)",
-                    tooltip="Optional alpha channel masks to clip the saved images.\nIf provided, these masks will be applied to the corresponding images before saving.",
-                    optional=True,
-                ),
-                io.Image.Input(
-                    id="images_128",
-                    display_name="Images (128)",
-                    tooltip="The images to be bundled into a single ICO file.\nThe input image must be 128x128 for this slot.",
-                    optional=True,
-                ),
-                io.Mask.Input(
-                    id="masks_128",
-                    display_name="Alpha Masks (128)",
-                    tooltip="Optional alpha channel masks to clip the saved images.\nIf provided, these masks will be applied to the corresponding images before saving.",
-                    optional=True,
-                ),
-                io.Image.Input(
-                    id="images_256",
-                    display_name="Images (256)",
-                    tooltip="The images to be bundled into a single ICO file.\nThe input image must be 256x256 for this slot.",
-                    optional=True,
-                ),
-                io.Mask.Input(
-                    id="masks_256",
-                    display_name="Alpha Masks (256)",
-                    tooltip="Optional alpha channel masks to clip the saved images.\nIf provided, these masks will be applied to the corresponding images before saving.",
-                    optional=True,
+                io.Custom("ICO_PACKER").Input(
+                    id="ico_packer",
+                    display_name="ICO Packer",
+                    tooltip="Connect an ICO Packer node output.\nContains per-size images and optional masks.",
                 ),
                 io.Combo.Input(
                     id="color_depth",
@@ -2353,22 +2389,33 @@ class SaveImageAdvancedICO(io.ComfyNode):
         )
 
     @classmethod
+    def _unpack_ico_packer(cls, ico_packer: dict | None) -> tuple[dict[int, torch.Tensor], dict[int, torch.Tensor], list[int]]:
+        if not ico_packer or not isinstance(ico_packer, dict):
+            raise ValueError(f"{cls.debug_header} ICO Packer input is required.")
+        raw_images = ico_packer.get("images") or {}
+        raw_masks = ico_packer.get("masks") or {}
+        if not raw_images:
+            raise ValueError(f"{cls.debug_header} ICO Packer has no images.")
+        input_tensors: dict[int, torch.Tensor] = {
+            int(size): tensor for size, tensor in raw_images.items() if tensor is not None
+        }
+        input_masks: dict[int, torch.Tensor] = {
+            int(size): mask for size, mask in raw_masks.items() if mask is not None
+        }
+        packer_sizes = ico_packer.get("sizes")
+        if isinstance(packer_sizes, list) and packer_sizes:
+            size_order = [int(s) for s in packer_sizes if int(s) in input_tensors]
+        else:
+            size_order = []
+        for size in sorted(input_tensors):
+            if size not in size_order:
+                size_order.append(size)
+        return input_tensors, input_masks, size_order
+
+    @classmethod
     def execute(
         cls,
-        images_16: torch.Tensor | None = None,
-        images_24: torch.Tensor | None = None,
-        images_32: torch.Tensor | None = None,
-        images_48: torch.Tensor | None = None,
-        images_64: torch.Tensor | None = None,
-        images_128: torch.Tensor | None = None,
-        images_256: torch.Tensor | None = None,
-        masks_16: torch.Tensor | None = None,
-        masks_24: torch.Tensor | None = None,
-        masks_32: torch.Tensor | None = None,
-        masks_48: torch.Tensor | None = None,
-        masks_64: torch.Tensor | None = None,
-        masks_128: torch.Tensor | None = None,
-        masks_256: torch.Tensor | None = None,
+        ico_packer: dict,
         color_depth: str = "8bit",
         compression: str = "none",
         join_alpha: bool = False,
@@ -2379,22 +2426,7 @@ class SaveImageAdvancedICO(io.ComfyNode):
         save_invalid_as_png: bool = True,
         **kwargs,
     ) -> io.NodeOutput:
-        input_tensors: dict[int, torch.Tensor] = {
-            size: tensor
-            for size, tensor in zip(cls._SIZE_SLOTS, [
-                images_16, images_24, images_32, images_48,
-                images_64, images_128, images_256,
-            ])
-            if tensor is not None
-        }
-        input_masks: dict[int, torch.Tensor] = {
-            size: mask
-            for size, mask in zip(cls._SIZE_SLOTS, [
-                masks_16, masks_24, masks_32, masks_48,
-                masks_64, masks_128, masks_256,
-            ])
-            if mask is not None
-        }
+        input_tensors, input_masks, size_order = cls._unpack_ico_packer(ico_packer)
 
         if not input_tensors:
             raise ValueError(f"{cls.debug_header} No images provided to any size slot.")
@@ -2422,7 +2454,7 @@ class SaveImageAdvancedICO(io.ComfyNode):
         valid_frames: list[tuple[int, Image.Image]] = []
         invalid_frames: list[tuple[int, Image.Image]] = []
 
-        ordered_sizes = sorted(input_tensors) if sort_by_size else list(input_tensors)
+        ordered_sizes = sorted(input_tensors) if sort_by_size else size_order
         for expected_size in ordered_sizes:
             img = ImageSaveHelperExt.to_pillow_image(input_tensors[expected_size], 0)
 

@@ -9,7 +9,7 @@ from .image_process import (
     SaveImageAdvancedJPG, SaveImageBMP, SaveImageAdvancedBMP,
     SaveImageTIFF, SaveImageAdvancedTIFF, SaveImageTGA,
     SaveImageAdvancedTGA, SaveImageAVIF, SaveImageAdvancedAVIF,
-    SaveImageICO, SaveImageAdvancedICO
+    SaveImageICO, SaveImageAdvancedICO, ICOPacker
 )
 from .define import define
 
@@ -44,6 +44,7 @@ class ImageProcessExtension(ComfyExtension):
             SaveImageAdvancedAVIF,
             SaveImageICO,
             SaveImageAdvancedICO,
+            ICOPacker
         ]
 
 async def comfy_entrypoint() -> ImageProcessExtension:
