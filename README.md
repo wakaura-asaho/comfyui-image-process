@@ -1,246 +1,99 @@
-# ComfyUI Image Process
-
-A collection of image-processing nodes designed to enhance and refine AI-generated images within ComfyUI workflows.
-
-<p align="center">
-<img src="https://github.com/wakaura-asaho/comfyui-image-process/blob/main/docs/logo.png" alt="Logo" style="display: block; margin: 0 auto; text-align: center;">
-</p>
-
----
-
-## What's New in v1.3.0
-
-### ICO Packer and advanced ICO save
-
-* **ICO Packer** collects per-size `image_N` / `mask_N` pairs (16–256 px) into one `ICO_PACKER` output. Use the node context menu: **Add Input** (single size dialog), **Batch Add Input** (queue sizes then apply), or **Remove Input**.
-* **Save Image Advanced (ICO)** now takes only the **ICO Packer** socket. Per-size image/mask slots on the saver were removed; wire sources into the packer instead.
-* **Crop Images** on ICO Packer: when enabled, oversize frames are cropped to each slot’s size (masks use the same window).
-* **Reference Point** (`center` or `top-left`): crop anchor when **Crop Images** is on (disabled in the UI when cropping is off).
-
-![Example workflow: Save Image ICO](https://github.com/wakaura-asaho/comfyui-image-process/blob/main/docs/save_image_ico.png)
-
-Example workflow: [`workflows/example_workflow_imagesv_ico.json`](workflows/example_workflow_imagesv_ico.json).
-
----
-
-## Nodes Included
-
-### 1. Achromatic Stabilizer
-
-Corrects achromatic color instability commonly found in AI-generated images.
-
-* **Artifact Detection:** Identifies near-zero saturation pixels.
-* **Saturation Threshold:** Adjusts sensitivity to define artifacts (0.0 - 1.0).
-* **Smart Normalization:** Converts artifact pixels to neutral grey.
-* **Optional Smoothing:** Blends corrected areas with the image.
-* **Alpha Channel Preservation:** Maintains transparency during processing.
-* **Invert Alpha:** Inverts the alpha channel.
-* **Dual Output:** Returns both image and alpha mask separately.
-
-### 2. Color Patch Flatten
-
-Homogenizes colors by flattening their HSV values across patches within a given tolerance.
-
-* **HSV Control:** Independently toggles flattening for Hue (H), Saturation (S), and Brightness (V).
-* **Tolerance Handling:** Flattens values only within the specified tolerance. Larger numbers mean a weaker effect.
-* **Alpha Mask Support:** Restricts the region for color calculation and flattening.
-
-### 3. Color Patch Merge
-
-Groups adjacent similar colors and replaces them with their local averages, clustering pixels into solid patches.
-
-* **Merge Solutions:**
-  * **Smooth:** Uses a bilateral filter to smooth colors while preserving edges (controlled by `Neighborhood`).
-  * **Unify:** Iteratively grows solid color regions in Lab space (controlled by `Iterations` and `Minimal Area`).
-* **Lab Color Space:** Optionally converts RGB to Lab space for perceptually accurate grouping.
-* **Detail Preservation:** "Unify" protects high-gradient edges and small regions below the `Minimal Area`.
-
-### 4. Load ICC Profile
-
-Loads an ICC color profile from `models/icc_profiles`.
-
-![Example_workflow](https://github.com/wakaura-asaho/comfyui-image-process/blob/main/docs/save_image_icc.png)
-
-* **Profile Selection:** Choose valid `.icc` or `.icm` files.
-* **Embedding:** Outputs profile data for the `Save Image Advanced` node.
-* **Profile Information:** Outputs metadata (Model, Manufacturer, Description, Copyright).
-
-> [!WARNING]
-> `BMP` and `TGA` do not support ICC Profile embedding.
-
-### 5. Save Image Advanced
-
-Saves images with alpha channels and metadata.
-
-* **ICC Profile:** Embeds a custom color profile.
-* **Disable Metadata:** Discards workflow metadata to reduce file size.
-* **Join Alpha Channel:** Clips the image with a mask, similar to `Join Image with Alpha`.
-* **Invert Alpha:** Inverts the alpha channel.
-* **Compression Level:** PNG compression (0-9).
-* **Quality:** JPEG/WebP quality (1-100).
-* **DPI:** Sets DPI metadata (1–600, default: 300).
-* **TIFF Compression:** Supports LZW, Deflate, CCITT, etc.
-* **TGA RLE Compression:** Toggles RLE compression for TGA.
-* **Format:** Supports `JPG`, `PNG`, `WebP`, `TIFF`, `BMP`, and `TGA`.
-* **Bit Depth:** `24bit` or `32bit` for BMP (32-bit supports alpha).
-* **Save to Input Folder:** Copies the saved file to the input folder for reuse.
-* **Filename prefix tokens:** Dynamic tokens in **Filename Prefix** (independent from ComfyUI core). Right-click the node for **Insert Filename Token**.
-
-| Token | Output | Example |
-|---|---|---|
-| `%date:FORMAT%` | Date/time with custom format | `%date:yyyy-MM-dd%` → `2026-06-28` |
-| `%year%` | 4-digit year | `2026` |
-| `%month%` | 2-digit month | `06` |
-| `%day%` | 2-digit day | `28` |
-| `%hour%` | 2-digit hour (24 h) | `21` |
-| `%minute%` | 2-digit minute | `05` |
-| `%second%` | 2-digit second | `00` |
-| `%width%` | Image width in pixels | `1024` |
-| `%height%` | Image height in pixels | `1024` |
-
-**`%date:FORMAT%`** uses `yyyy`, `yy`, `MM`, `dd`, `HH`, `hh`, `mm`, `ss` (e.g. `photos/%date:yyyy-MM-dd%/shot` → `photos/2026-06-28/shot`).
-
-![File Token Insertion](https://github.com/wakaura-asaho/comfyui-image-process/blob/main/docs/filename_token.png)
-
-> [!WARNING]
-> The internal class name of **Save Image (Advanced)** is `SaveImageAdvancedCustom` (ComfyUI core also exposes a node named Save Image Advanced).
-
-### 6. Dedicated Format Savers
-
-Format-specific savers with simple and advanced variants.
-
-![Example_workflow](https://github.com/wakaura-asaho/comfyui-image-process/blob/main/docs/save_image_simple.png)
-
-* **JPG:** Quick saves or advanced EXIF/DPI control.
-* **BMP:** Standard saves or 32-bit alpha/DPI support.
-* **TIFF:** Standard saves or advanced compression/EXIF options.
-* **TGA:** Standard saves or RLE compression/alpha support.
-* **AVIF:** Standard saves or advanced quality/speed control.
-
-> [!WARNING]
-> ComfyUI may not display TIFF or TGA files properly in the preview pane. The preview is a PNG copy, but the actual file is saved in your chosen format.
-
-> [!TIP]
-> `tiff_ccitt` is for black-and-white documents or line-art. For photography, use `tiff_lzw`, `tiff_deflate`, or `tiff_adobe_deflate`.
-
-### 7. ICO Packer
-
-Prepares multi-resolution icon inputs for **Save Image Advanced (ICO)**.
-
-* **Dynamic size slots:** Add `image_<size>` and `mask_<size>` pairs via the context menu (standard sizes: 16, 24, 32, 48, 64, 128, 256 px; up to seven unique sizes).
-* **ICO_PACKER output:** Bundled images, optional masks, and size order for the saver.
-* **Crop Images:** Crops frames (and masks) down when both dimensions are at least the slot size.
-* **Reference Point:** `center` or `top-left` crop anchor when cropping is enabled.
-
-### 8. Save Image (ICO) / Save Image Advanced (ICO)
-
-Saves images as Windows `.ico` files.
-
-**Save Image (ICO)** — simple batch input:
-
-* Accepts any batch of images; each frame is checked against valid ICO dimensions (16, 24, 32, 48, 64, 128, 256 px square).
-* Valid frames are bundled into a single `.ico` file.
-* Invalid frames are optionally saved as individual `_INVALID.png` files.
-
-**Save Image Advanced (ICO)** — packer-driven:
-
-* Connect **ICO Packer** to the saver’s **ICO Packer** input.
-* **Color Depth:** `8bit` (256-color palette), `16bit` (RGB), or `32bit` (RGBA).
-* **Compression:** `none` (standard BMP frames), `ZIP` (PNG-compressed frames, Windows Vista+).
-* **Join Alpha Channel / Invert Alpha:** Applies the per-size mask from the packer, with optional inversion.
-* **Sort by Size:** Reorders frames from smallest to largest before bundling (otherwise packer order).
-* **Save to Input Folder:** Copies the `.ico` to the input folder for immediate reuse.
-* **Save Invalid as PNG:** Saves size-mismatched images as fallback PNGs.
-
-> [!TIP]
-> Typical chain: resize or crop sources → **ICO Packer** (add only the sizes you need) → **Save Image Advanced (ICO)**.
-
----
-
-## Example Usage
-
-The `Achromatic Stabilizer` is particularly useful for:
-
-* **Removing color noise** from near-white or near-black regions.
-* **Improving consistency** for models prone to desaturated, hue-unstable pixels.
-* **Preserving transparency** while correcting color artifacts.
-
-![Example_workflow](https://github.com/wakaura-asaho/comfyui-image-process/blob/main/docs/example.png)
-
-To use the node:
-
-1. Connect to **Image**.
-2. (Optional) Connect an **Alpha Mask**.
-3. Adjust **Saturation Threshold** (lower = more aggressive).
-4. Enable **Smooth Transitions** to blend corrected areas.
-5. Set **Smoothing Kernel Size** for blending intensity.
-6. Toggle **Preserve Alpha** as needed.
-
-The `Save Image Advanced` node can finalize your workflow with extra tweaks:
-
-![Example_workflow](https://github.com/wakaura-asaho/comfyui-image-process/blob/main/docs/save_image_adv.png)
-
-The example above removes the background and sends the mask to save with an alpha channel.
-Enable `Disable Metadata` to reduce file size at the cost of workflow readability.
-
----
-
-## Installation
-
-### Method 1: ComfyUI Manager (Recommended)
-
-1. Install [ComfyUI-Manager](https://github.com/ltdrdata/ComfyUI-Manager).
-2. Click on **"Install via Git URL"**.
-3. Paste the URL: `https://github.com/wakaura-asaho/comfyui-image-process`
-4. Restart ComfyUI.
-
-### Method 2: Manual Installation
-
-1. Open a terminal in `ComfyUI/custom_nodes`.
-2. Clone this repository:
-```bash
-git clone https://github.com/wakaura-asaho/comfyui-image-process.git
-```
-3. Install dependencies:
-```bash
-pip install -r comfyui-image-process/requirements.txt
-```
-4. Restart ComfyUI.
-
-> [!WARNING]
-> **Dependency Notice:** Use `pip install -r requirements.txt --upgrade-strategy only-if-needed` to avoid unnecessary version conflicts.
-
----
-
-## File Structure
-
-* `image_process.py`: Backend logic and node class definitions.
-* `image_helper.py`: Shared save helpers including the filename prefix resolver.
-* `web/image_process.js`: Frontend extensions (widget visibility, filename token menu, ICO Packer dynamic inputs).
-* `workflows/`: Example workflows.
-* `docs/`: Screenshots referenced in this README.
-
-## Usage Tips
-
-> [!TIP]
-> **Saturation Threshold:** Start at 0.08. Use lower values (e.g., 0.05) for more aggressive correction, or higher values (e.g., 0.15) to be conservative.
-
-> [!TIP]
-> **Smoothing Kernel Size:** Use 3-5 for subtle corrections. Try 7-15 for pronounced smoothing, though it may blur regions.
-
-> [!TIP]
-> **Alpha Preservation:** Enable **Preserve Alpha** with an optional mask to maintain transparency.
-
-> [!TIP]
-> **Filename tokens:** Right-click any save node and choose **Insert Filename Token** to append a token without typing. Combine tokens freely, e.g. `renders/%date:yyyy-MM-dd%/%hour%-%minute%`.
-
-> [!TIP]
-> **ICO workflow:** Enable **Crop Images** on ICO Packer when sources are larger than the target size; use **center** for icons and **top-left** when alignment matters.
-
-## Compatible Versions and Notices
-
-Designed for modern ComfyUI versions (V3 nodes).
-
-* Tested Environment: Frontend >= v1.37.11, base >= 0.12.3
-* Dependencies: NumPy >= 2.3.5, Pillow >= 12.1.0, SciPy >= 1.16.3, scikit-image >= 0.26.0
-
+# ComfyUI Image Process
+
+![ComfyUI Image Process](docs/logo.png)
+
+Nine nodes in the **Wakaura** category for color correction, image export and Windows icons.
+
+## What's New in v1.4.0
+
+- **One saver for seven formats.** Save Image Advanced (Wakaura) replaces 11 savers. ComfyUI's native DynamicCombo shows controls for the selected format, including BMP bit depth and AVIF encoding speed.
+- **Existing workflows still load.** The ten format-specific savers remain available as deprecated nodes. The browser recognizes older Wakaura saver layouts without changing ComfyUI's built-in saver. [See the API migration note](#existing-workflows-and-api-prompts) for prompts using the old `SaveImageAdvanced` ID.
+- **More reliable exports.** Joining alpha without a mask no longer causes an error. Input-folder copies keep their original file extension when names collide.
+- **Color processing fixes.** Achromatic Stabilizer keeps corrected pixels grey when smoothing is enabled. The color tools now share mask resizing, normalization and output handling.
+- **Installation and examples.** Updated dependency declarations, two example workflows and five screenshots.
+
+## Installation
+
+In ComfyUI Manager, install this repository by URL. For a manual installation, run these commands from `ComfyUI/custom_nodes` using ComfyUI's Python environment.
+
+```sh
+git clone https://github.com/wakaura-asaho/comfyui-image-process.git
+python -m pip install -r comfyui-image-process/requirements.txt --upgrade-strategy only-if-needed
+```
+
+Restart ComfyUI and refresh your browser. The pack uses ComfyUI's V3 API and native DynamicCombo. Tested with ComfyUI 0.48.0 and frontend 1.61.17. ComfyUI manages the frontend and the device-specific PyTorch installation.
+
+## Save Image Advanced (Wakaura)
+
+Choose **Save Image Advanced (Wakaura)** under **Wakaura**. Its node ID is `SaveImageAdvancedCustom`. The similarly named **Save Image (Advanced)** under **image** belongs to ComfyUI.
+
+![Wakaura saver on the left and ComfyUI’s built-in saver on the right](docs/node_diff_save_image_adv.png)
+
+Connect **Images**, set **Filename Prefix** and choose **Format**. The controls change with the format.
+
+| Format | Format controls | Alpha mask | Workflow metadata |
+| --- | --- | --- | --- |
+| PNG | Compression level 0–9, DPI | Yes | PNG text |
+| JPG | Quality 1–100, DPI | No | EXIF |
+| WebP | Lossy quality 1–100 | Yes | EXIF |
+| TIFF | Compression, DPI | Yes, except bilevel CCITT | Image description |
+| BMP | 24-bit or 32-bit, DPI | 32-bit only | No |
+| TGA | RLE compression | Yes | No |
+| AVIF | Quality 0–100, speed 0–10, DPI setting | Yes | No |
+
+![The same saver configured for JPG, BMP and AVIF](docs/save_image_simple.png)
+
+- **Disable Metadata** defaults to on. Turn it off to embed prompt and workflow information in supported formats.
+- **Join Alpha Channel** applies the connected mask. White is opaque and black is transparent. Enable **Invert Alpha** for the opposite convention. Without a mask, the saver skips the mask operation. A short mask batch reuses its last mask.
+- **Save To Input Folder** copies the encoded file into the matching input subfolder. A name collision creates a unique copy with the original extension.
+- TIFF and TGA use temporary PNG previews. Some readers ignore 32-bit BMP alpha or DPI metadata. CCITT produces a black-and-white TIFF.
+
+[Open the alpha example](workflows/example_workflow_imagesv.json) to export a blue square with 60% opacity. Replace **Empty Image** and **Create Solid Mask** with your own sources.
+
+![PNG export with a connected alpha mask](docs/save_image_adv.png)
+
+### Filename tokens
+
+Right-click a saver and choose **Insert Filename Token**. For example, `renders/%date:yyyy-MM-dd%/%hour%-%minute%_%width%x%height%_%batch_num%` groups images by date and includes the time, dimensions and batch index. Individual date and time tokens include `%year%`, `%month%`, `%day%`, `%hour%`, `%minute%` and `%second%`.
+
+![Insert Filename Token menu](docs/filename_token.png)
+
+### Load ICC Profile
+
+Put valid `.icc` or `.icm` files in `ComfyUI/models/icc_profiles`. Connect **ICC_PROFILE** to the saver. **ICC_INFO** provides model, manufacturer, description and copyright information.
+
+Choose a profile matching the image's color space. Embedding a profile does not convert pixels between color spaces. BMP and TGA skip ICC embedding.
+
+![Connecting Load ICC Profile to TIFF export](docs/save_image_icc.png)
+
+### Existing workflows and API prompts
+
+The five basic and five advanced JPG, BMP, TIFF, TGA and AVIF savers remain registered as deprecated nodes. Existing graphs retain their controls and defaults. For new graphs, choose the unified saver.
+
+The browser recognizes the older flat widget layouts of `SaveImageAdvancedCustom` and the pack's earlier `SaveImageAdvanced` and loads them through `SaveImageAdvancedLegacy`. The built-in ComfyUI node keeps its own ID. For old API prompts using the colliding `SaveImageAdvanced` ID, change the custom saver ID to `SaveImageAdvancedCustom`.
+
+Flat API settings remain supported. New API prompts use the format name and dotted input keys, for example `"format": "avif"`, `"format.quality": 80` and `"format.speed": 6`.
+
+## Color tools
+
+| Node | Use |
+| --- | --- |
+| Achromatic Stabilizer | Remove color casts from near-neutral areas. Smoothing averages brightness while keeping corrected pixels grey. |
+| Chroma Stabilizer | Reduce color noise before upscaling by filtering the two chroma channels while retaining luma. |
+| Color Patch Flatten | Move selected HSV channels toward the patch mean within a tolerance. A mask selects the reference pixels for the mean. |
+| Color Patch Merge | Use **Smooth** for edge-preserving bilateral filtering or **Unify** to group similar colors in RGB or Lab. |
+
+[Open the neutral-color example](workflows/example_workflow.json) and run it. The slightly tinted input becomes grey. Start with **Saturation Threshold** at 0.08. Raising it includes more pixels based on the difference between their highest and lowest RGB channels. **Preserve Alpha** uses a supplied mask or the image's own alpha channel.
+
+![Achromatic Stabilizer connected to the unified saver](docs/example.png)
+
+## ICO export
+
+- **Save Image (ICO)** accepts an image batch directly.
+- **ICO Packer** collects image and optional mask inputs by size, from 16 to 256 pixels. Right-click for **Add Input**, **Batch Add Input** or **Remove Input**. Enable **Crop Images** to crop oversized images and masks together from the center or top left.
+- **Save Image Advanced (ICO)** accepts the packer output and controls color depth, compression, alpha, size ordering and PNG fallback for invalid frames.
+
+[Open the ICO example](workflows/example_workflow_imagesv_ico.json) and select your source image.
+
+![ICO Packer and advanced ICO export](docs/save_image_ico.png)
+

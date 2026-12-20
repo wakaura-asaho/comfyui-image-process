@@ -9,8 +9,9 @@ import os
 import re
 import piexif
 import json
-import time
-import random
+from shutil import copyfile
+from uuid import uuid4
+from PIL.TiffImagePlugin import ImageFileDirectory_v2
 from datetime import datetime
 
 class ImageSaveHelperExt:
@@ -71,7 +72,7 @@ class ImageSaveHelperExt:
         )
 
     @staticmethod
-    def dump_extra_info(cls: type[io.ComfyNode] | None):
+    def dump_extra_info(cls: type[io.ComfyNode] | None) -> dict[str, str] | None:
         if cls is None:
             return None
         info_dict = {}
@@ -108,10 +109,9 @@ class ImageSaveHelperExt:
         return pnginfo
 
     @staticmethod
-    def create_metadata_tiff(cls: type[io.ComfyNode] | None):
+    def create_metadata_tiff(cls: type[io.ComfyNode] | None) -> ImageFileDirectory_v2 | None:
         if cls is None:
             return None
-        from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
         tiffinfo = ImageFileDirectory_v2()
         info_dict = {}
@@ -124,80 +124,31 @@ class ImageSaveHelperExt:
 
     @staticmethod
     def get_save_result(
-        image: torch.Tensor,
-        mask: torch.Tensor | None,
-        convert_mode: str,
-        join_mask: bool,
-        filename: str,
-        full_output_folder: str,
-        full_input_folder: str,
-        subfolder: str,
-        batch_number: int,
-        counter: int,
-        file_ext: str,
-        save_to_input_folder: bool = False,
-        save_kwargs: dict = {},
-        icc_profile: bytes | None = None,
+        image: torch.Tensor, mask: torch.Tensor | None, mode: str, file: str,
+        folder: str, input_folder: str | None, subfolder: str, options: dict,
     ) -> ui.SavedResult:
-        i = 255 * image.cpu().numpy()
-        img = Image.fromarray(np.clip(i, 0, 255).astype(np.uint8))
-
-        img = img.convert(convert_mode)
-
+        pixels = np.clip(255 * image.detach().cpu().numpy(), 0, 255).astype(np.uint8)
+        img = Image.fromarray(pixels[..., 0] if pixels.shape[-1] == 1 else pixels).convert(mode)
         if mask is not None:
-            if convert_mode != "RGBA" or join_mask is False:
-                mask = None
-            else:
-                m = 255 * mask.cpu().numpy()
-                m_pil = Image.fromarray(m.astype(np.uint8), mode="L")
-                if m.shape != (img.height, img.width):
-                    m_pil = m_pil.resize((img.width, img.height), Image.LANCZOS)
-                img.putalpha(m_pil)
+            alpha = np.clip(255 * mask.detach().cpu().numpy(), 0, 255).astype(np.uint8)
+            img.putalpha(Image.fromarray(alpha).resize(img.size, Image.Resampling.LANCZOS))
 
-        filename_with_batch_num = filename.replace("%batch_num%", str(batch_number))
-        file = f"{filename_with_batch_num}_{counter:05}_.{file_ext}"
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, file)
+        img.save(path, **options)
+        if input_folder:
+            os.makedirs(input_folder, exist_ok=True)
+            target = os.path.join(input_folder, file)
+            if os.path.exists(target):
+                stem, ext = os.path.splitext(target)
+                target = f"{stem}{uuid4().hex}{ext}"
+            copyfile(path, target)
 
-        if not os.path.exists(full_output_folder):
-            os.makedirs(full_output_folder)
-        img.save(
-            os.path.join(full_output_folder, file),
-            icc_profile=icc_profile,
-            **save_kwargs,
-        )
-        if save_to_input_folder:
-            if not os.path.exists(full_input_folder):
-                os.makedirs(full_input_folder)
-            target_file = os.path.join(full_input_folder, file)
-            if os.path.exists(target_file):
-                target_file = os.path.join(
-                    full_input_folder,
-                    f"{filename_with_batch_num}_{counter:05}_{int(time.time())}.jpg",
-                )
-            img.save(target_file, icc_profile=icc_profile, **save_kwargs)
+        if file.endswith((".tiff", ".tga")):
+            preview = f"ComfyUI_temp_{uuid4().hex}.png"
+            img.save(os.path.join(folder_paths.get_temp_directory(), preview))
+            return ui.SavedResult(preview, "", io.FolderType.temp)
         return ui.SavedResult(file, subfolder, io.FolderType.output)
-
-    @staticmethod
-    def get_save_result_temp(
-        image: torch.Tensor, mask: torch.Tensor | None = None
-    ) -> ui.SavedResult:
-        tmp_file = (
-            "ComfyUI_temp_"
-            + "".join(random.choice("abcdefghijklmnopqrstupvxyz") for _ in range(5))
-            + ".png"
-        )
-
-        i = 255 * image.cpu().numpy()
-        img = Image.fromarray(np.clip(i, 0, 255).astype(np.uint8)).convert("RGBA")
-
-        if mask is not None:
-            m = 255 * mask.cpu().numpy()
-            m_pil = Image.fromarray(m.astype(np.uint8), mode="L")
-            if m.shape != (img.height, img.width):
-                m_pil = m_pil.resize((img.width, img.height), Image.LANCZOS)
-            img.putalpha(m_pil)
-
-        img.save(os.path.join(folder_paths.get_temp_directory(), tmp_file))
-        return ui.SavedResult(tmp_file, "", io.FolderType.temp)
 
     @staticmethod
     def to_pillow_image(image: torch.Tensor, number: int = 0) -> PILImage:

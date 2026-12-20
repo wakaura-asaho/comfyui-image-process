@@ -1,20 +1,5 @@
 import { app } from "/scripts/app.js";
 
-const qualityWidgetsConfig = {
-    "disable_metadata": ["png", "jpg", "webp", "tiff"],
-    "join_alpha": ["png", "webp", "tiff", "bmp", "tga", "avif"],
-    "invert_alpha": ["png", "webp", "tiff", "bmp", "tga", "avif"],
-    "quality": ["jpg", "webp", "avif"],
-    "compress_level": ["png"],
-    "tiff_compression": ["tiff"],
-    "tga_rle": ["tga"],
-};
-
-const alphaExclusiveConfig = {
-    "join_alpha": ["32bit"],
-    "invert_alpha": ["32bit"]
-};
-
 const colorPatchMergeConfig = {
     "neighborhood": ["Smooth"],
     "min_area": ["Unify"],
@@ -104,47 +89,17 @@ class WidgetManager {
 }
 
 app.registerExtension({
-    name: "Wakaura.SaveImageAdvanced",
-    async beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData.name === "SaveImageAdvanced") {
-            const onNodeCreated = nodeType.prototype.onNodeCreated;
-            nodeType.prototype.onNodeCreated = function () {
-                const r = onNodeCreated ? onNodeCreated.apply(this, arguments) : undefined;
-
-                const manager = new WidgetManager(this, qualityWidgetsConfig);
-                manager.initWidgets([
-                    "format",
-                    "disable_metadata",
-                    "join_alpha",
-                    "invert_alpha",
-                    "quality",
-                    "compress_level"
-                ]);
-                manager.initWidget("tiff_compression", false, "TIFF Compression");
-                manager.initWidget("tga_rle", false, "TGA RLE Compression");
-                manager.bindTrigger("format");
-
-                return r;
-            };
-        };
-    }
-});
-
-app.registerExtension({
-    name: "Wakaura.SaveImageAdvancedBMP",
-    async beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData.name === "SaveImageAdvancedBMP") {
-            const onNodeCreated = nodeType.prototype.onNodeCreated;
-            nodeType.prototype.onNodeCreated = function () {
-                const r = onNodeCreated ? onNodeCreated.apply(this, arguments) : undefined;
-
-                const manager = new WidgetManager(this, alphaExclusiveConfig);
-                manager.initWidgets(["bit_depth", "join_alpha", "invert_alpha"]);
-                manager.bindTrigger("bit_depth");
-
-                return r;
-            };
-        };
+    name: "Wakaura.LegacyImageSaver",
+    beforeConfigureGraph(graph) {
+        const graphs = [graph, ...(graph.definitions?.subgraphs ?? [])];
+        for (const node of graphs.flatMap(g => g.nodes ?? [])) {
+            if (!["SaveImageAdvanced", "SaveImageAdvancedCustom"].includes(node.type)) continue;
+            const values = node.widgets_values;
+            if (!Array.isArray(values) || typeof values[0] !== "boolean" ||
+                ![10, 11].includes(values.length) || typeof values.at(-3) !== "string") continue;
+            if (values.length === 10) values.splice(7, 0, true);
+            node.type = "SaveImageAdvancedLegacy";
+        }
     }
 });
 

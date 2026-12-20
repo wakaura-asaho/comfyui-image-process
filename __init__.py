@@ -3,13 +3,15 @@ import logging
 import folder_paths
 from comfy_api.latest import ComfyExtension, io
 from .image_process import (
-    ColorPatchFlatten, ColorPatchMerge,
+    ColorPatchFlatten, ColorPatchMerge, ChromaStabilizer,
     AchromaticStabilizer, LoadICCProfile,
-    SaveImageAdvancedCustom, SaveImageJPG,
+    SaveImageICO, SaveImageAdvancedICO, ICOPacker
+)
+from .savers import (
+    SaveImageAdvancedCustom, SaveImageAdvancedLegacy, SaveImageJPG,
     SaveImageAdvancedJPG, SaveImageBMP, SaveImageAdvancedBMP,
     SaveImageTIFF, SaveImageAdvancedTIFF, SaveImageTGA,
     SaveImageAdvancedTGA, SaveImageAVIF, SaveImageAdvancedAVIF,
-    SaveImageICO, SaveImageAdvancedICO, ICOPacker
 )
 from .define import define
 
@@ -29,9 +31,11 @@ class ImageProcessExtension(ComfyExtension):
         return [
             ColorPatchFlatten,
             ColorPatchMerge,
+            ChromaStabilizer,
             AchromaticStabilizer,
             LoadICCProfile,
             SaveImageAdvancedCustom,
+            SaveImageAdvancedLegacy,
             SaveImageJPG,
             SaveImageAdvancedJPG,
             SaveImageBMP,
