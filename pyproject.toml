@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-image-process"
-version = "1.4.0"
+version = "1.4.01"
 description = "ComfyUI image-processing nodes: color tools, advanced savers, and ICO pack/save workflow."
 authors = [
   {name = "Wakaura Asaho", email = "onestandaction@gmail.com"}
